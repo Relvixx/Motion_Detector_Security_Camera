@@ -64,11 +64,12 @@ The system distinguishes between persistent motion (already active) and new moti
 ```text
 Motion_Ditector_Security_camara/
 ├── motion_ditector_security_camara.py   # Core detection engine
-├── security_log.csv                     # Auto-generated event audit log
 ├── GIF.gif                              # Demo recording of the system in action
-├── intruder_<timestamp>.jpg             # Auto-generated intruder snapshots (runtime output)
+├── .gitignore                           # Excludes local runtime output
 └── README.md                            # This document
 ```
+
+The script generates `security_log.csv` and `intruder_<timestamp>.jpg` files locally when it runs. These runtime artifacts are excluded from version control; keep recordings and logs local unless you have permission to share them.
 
 </details>
 
