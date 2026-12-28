@@ -1,248 +1,142 @@
-<div align="center">
+# Motion Detector Security Camera
 
-<h1><b>🎥 Motion Detector Security Camera</b></h1>
+**Computer vision · MOG2 background subtraction · Event-driven recording**
 
-<p><em>Real-time intruder detection with automated snapshot capture and structured event logging — built with pure OpenCV</em></p>
+[![Host checks](https://github.com/Relvixx/Motion_Detector_Security_Camera/actions/workflows/checks.yml/badge.svg)](https://github.com/Relvixx/Motion_Detector_Security_Camera/actions/workflows/checks.yml)
 
-[![Python](https://img.shields.io/badge/Python-3.x-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![OpenCV](https://img.shields.io/badge/OpenCV-4.x-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)](https://opencv.org/)
-[![NumPy](https://img.shields.io/badge/NumPy-Scientific-013243?style=for-the-badge&logo=numpy&logoColor=white)](https://numpy.org/)
-[![License](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)](./LICENSE)
-[![Status](https://img.shields.io/badge/Status-Active-brightgreen?style=for-the-badge)]()
+A local webcam-based motion detection project by **Rahul Chaudhari**. It highlights qualifying movement regions, records one annotated snapshot per motion episode, and appends a structured event log. This is an educational computer vision prototype, not an intruder-identification system or a certified security device.
 
-<br>
+**[View the original demonstration GIF](GIF.gif)** (63 MB, recorded before the event-state improvement). The original media is preserved without forcing a large download in the README.
 
-![Motion Detector Security Camera Demo](GIF.gif)
+## System architecture
 
-</div>
-
-<br>
-<hr>
-
-## Table of Contents
-
-1. [Overview](#overview)
-2. [Architecture](#architecture)
-3. [Development Phases](#development-phases)
-4. [Capstone Highlight](#capstone-highlight)
-5. [Getting Started](#getting-started)
-6. [Usage](#usage)
-7. [Testing](#testing)
-8. [Engineering Notes](#engineering-notes)
-9. [Roadmap](#roadmap)
-10. [Contributing](#contributing)
-11. [License](#license)
-
----
-
-## Overview
-
-A lightweight, zero-dependency security system that runs entirely on a local webcam feed. It uses OpenCV's MOG2 background subtraction algorithm to isolate moving foreground objects, draws bounding boxes around detected motion events, and automatically captures timestamped JPEG snapshots of intruders the moment a new motion event is triggered. Every event is logged with a precise timestamp to a CSV file for audit trails and downstream analysis.
-
-The system distinguishes between persistent motion (already active) and new motion onset — writing to disk only once per event rather than flooding storage on every frame. Designed for a 90-day robotics challenge, it demonstrates core computer vision concepts with production-grade logging discipline.
-
-*Built with: `Python 3.x, OpenCV 4.x, NumPy, csv (stdlib), datetime (stdlib)`.*
-
-### Key Features
-
-- [x] MOG2 background subtraction with configurable history and variance threshold
-- [x] Per-event snapshot capture — one JPEG per intruder event, not per frame
-- [x] Structured CSV audit log with ISO-formatted timestamps
-- [x] Dual-window live display: annotated camera feed + binary motion mask
-- [x] Contour filtering by area to suppress sensor noise and shadow artifacts
-- [x] Shadow detection enabled via MOG2 `detectShadows=True`
-- [x] Graceful release of camera and window resources on `q` key exit
-- [x] Single-file, zero-external-service architecture — runs fully offline
-
----
-
-## Architecture
-
-<details>
-<summary>📁 Repository structure</summary>
-
-```text
-Motion_Ditector_Security_camara/
-├── motion_ditector_security_camara.py   # Core detection engine
-├── GIF.gif                              # Demo recording of the system in action
-├── .gitignore                           # Excludes local runtime output
-└── README.md                            # This document
+```mermaid
+flowchart LR
+    A["Webcam frame"] --> B["MOG2 background model"]
+    B --> C["Threshold + dilation"]
+    C --> D["Contour-area filter"]
+    D --> E["Boxes + motion flag"]
+    E --> F["Event gate"]
+    E --> G["Annotated feed + mask"]
+    F -->|"New onset"| H["JPEG snapshot"]
+    F -->|"New onset"| I["Append CSV outcome"]
 ```
 
-The script generates `security_log.csv` and `intruder_<timestamp>.jpg` files locally when it runs. These runtime artifacts are excluded from version control; keep recordings and logs local unless you have permission to share them.
+| Stage | Configuration |
+|---|---|
+| Background subtraction | MOG2: history 100, variance threshold 40, shadow detection enabled |
+| Binary foreground | Threshold 254 suppresses the standard 127-valued shadow mask |
+| Morphology | 5 × 5 dilation kernel, 2 iterations |
+| Motion candidate | External contour area greater than the configured threshold (default 1,000 px²) |
 
-</details>
+The detector uses classical image processing, not a trained object-recognition model. It does not determine whether a moving object is a person or an intruder.
 
-**Data flow:**
+## Event-state engineering
 
-```text
-Webcam Feed
-    │
-    ▼
-MOG2 Background Subtractor  ──►  Binary Foreground Mask
-    │                                    │
-    │                              Threshold + Dilate
-    │                                    │
-    │                           Contour Detection (area > 1000 px²)
-    │                                    │
-    ├── Motion Onset? ──YES──►  Save JPEG snapshot
-    │                           Append row to security_log.csv
-    │                           Set motion_active = True
-    │
-    └── Draw bounding boxes on frame → Display both windows
+The first prototype used a motion flag that never reset. Consequently, subsequent motion episodes were not recorded. The current version separates frame detection from episode tracking and fixes the reset behavior.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Warmup
+    Warmup --> Ready: initial frames elapsed
+    Ready --> Active: qualifying motion / record once
+    Active --> Active: motion continues or brief clear gap
+    Active --> Ready: configured consecutive clear frames
 ```
 
----
+- **Warm-up:** the first 60 frames contribute to the background model but cannot trigger recordings.
+- **Onset:** immediately save the current annotated frame and log one event (no blocking one-second sleep).
+- **Re-arm:** five consecutive clear frames by default; brief gaps do not produce duplicate captures.
+- **Persistence:** preserve existing CSV events across launches; each snapshot uses a UTC timestamp and a unique filename.
+- **Failure handling:** report an unsuccessful JPEG write as `snapshot_failed` rather than claiming that an image exists.
 
-## Development Phases
+The warm-up and clear-frame counts depend on the actual camera frame rate; they are not time guarantees.
 
-| Phase | Goal | Status | Outcome |
-|-------|------|--------|---------|
-| v0.1 | Live webcam feed with OpenCV | ✅ Done | Camera stream rendering at full framerate |
-| v0.2 | MOG2 background subtraction integration | ✅ Done | Foreground mask isolation working |
-| v0.3 | Contour detection and bounding box rendering | ✅ Done | Motion regions highlighted on live feed |
-| v0.4 | Edge-triggered event logic (onset detection) | ✅ Done | Single log entry per event, not per frame |
-| v0.5 | Automated JPEG snapshot capture on intrusion | ✅ Done | Timestamped intruder photos saved to disk |
-| v0.6 | CSV audit logging with ISO timestamps | ✅ Done | `security_log.csv` captures all motion events |
-| v0.7 | Dual-window display (feed + mask) | ✅ Done | Real-time visual debugging of detection pipeline |
-| v1.0 | Stable single-script deployable system | ✅ Done | Runs offline, no external services required |
+## Run locally
 
-> **Note:** Status indicators follow the convention: ✅ Complete · 🔄 In Progress · 🗓 Planned.
-
----
-
-## Capstone Highlight
-
-- **Edge-triggered detection** — Logging fires only on motion *onset*, preventing log spam and redundant disk writes across continuous motion frames
-- **MOG2 shadow suppression** — `detectShadows=True` + binary threshold at 254 eliminates shadow-induced false positives that plague simpler frame-difference approaches
-- **Filename-safe timestamps** — ISO format used for CSV logs; colon-free `YYYY-MM-DD_HH-MM-SS` format used for filenames to ensure cross-platform file system compatibility
-- **Contour area gating** — The 1000 px² minimum area filter discards small sensor noise and minor lighting fluctuations without requiring any machine learning
-- **Dual-window pipeline visibility** — Exposes both the annotated camera feed and the raw binary mask simultaneously, enabling real-time tuning of detection thresholds during development
-- **Stateful motion tracking** — The `motion_active` flag decouples event detection from per-frame rendering, keeping the main loop lean and the CSV log clean
-
----
-
-## Getting Started
-
-### Prerequisites
-
-- Python ≥ 3.8
-- A connected webcam (device index `0` by default)
-- pip package manager
-
-### Installation
+Prerequisites: Python 3.12 recommended, a desktop display, and an available webcam. The application runs locally with no external service.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/Relvixx/Motion_Detector_Security_Camera.git
 cd Motion_Detector_Security_Camera
 
-# 2. (Recommended) Create and activate a virtual environment
-python -m venv venv
-
-# On Windows:
-venv\Scripts\activate
-
-# On macOS/Linux:
-source venv/bin/activate
-
-# 3. Install dependencies
-pip install opencv-python numpy
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python motion_ditector_security_camara.py
 ```
 
-### Environment Variables
+On Windows, use the virtual environment's `.venv\Scripts\python.exe` instead.
 
-This project requires no environment variables. All configuration (camera index, MOG2 parameters, contour area threshold) is set directly in the script constants.
+Exit with Q, Esc or Ctrl+C. The annotated camera view and cleaned mask are displayed in separate windows.
 
-| Variable | Description | Required |
-|----------|-------------|----------|
-| — | No env vars required | — |
-
----
-
-## Usage
+### Optional configuration
 
 ```bash
-# Run the motion detector (webcam index 0 is used by default)
-python motion_ditector_security_camara.py
+.venv/bin/python motion_ditector_security_camara.py --help
 
-# Two windows will open:
-#   "Security Camera"   — Live annotated feed with bounding boxes
-#   "Clean Solid Mask"  — Binary foreground mask from MOG2
-
-# Press 'q' in either window to stop the process cleanly.
-# Intruder snapshots are saved as: intruder_YYYY-MM-DD_HH-MM-SS.jpg
-# Event log is written to:         security_log.csv
+.venv/bin/python motion_ditector_security_camara.py \
+  --camera 1 --min-area 1500 --clear-frames 8 \
+  --warmup-frames 60 --output-dir runtime
 ```
 
-> [!TIP]
-> Allow 2–3 seconds after launch for MOG2 to establish a stable background model before moving in front of the camera. Motion detected during the warm-up period may produce false positives as the algorithm has not yet converged on the scene background.
+| Option | Default | Purpose |
+|---|---:|---|
+| `--camera` | 0 | Webcam device index |
+| `--min-area` | 1000 | Minimum contour-area threshold (px², strict greater-than) |
+| `--clear-frames` | 5 | Consecutive clear frames to re-arm |
+| `--warmup-frames` | 60 | Initial frames excluded from event capture |
+| `--output-dir` | runtime | Local directory for generated data |
 
----
+### Local event output
 
-## Testing
+```text
+runtime/
+├── motion_<UTC timestamp>_<unique id>.jpg
+└── security_log.csv
+```
+
+The new CSV uses `timestamp_utc,status,snapshot`. Logged statuses are `motion_started` and `snapshot_failed`. An older CSV with a different schema is not overwritten; choose a separate output directory.
+
+Generated images and logs are deliberately ignored by Git. Use a camera only where you have permission, and avoid publishing private recordings.
+
+## Automated verification
 
 ```bash
-# Verify dependencies are importable and the camera index is accessible
-python -c "import cv2; import numpy as np; cap = cv2.VideoCapture(0); print('Camera OK:', cap.isOpened()); cap.release()"
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
-> [!NOTE]
-> No automated test suite exists yet — this is a single-script computer vision tool where correctness is validated empirically by observing live detection accuracy, snapshot quality, and CSV log integrity. The verification checklist is: (1) both windows open without error, (2) bounding boxes appear on movement, (3) `security_log.csv` gains exactly one new row per motion event, and (4) JPEG snapshots are written with correct filenames.
+| Test coverage | Method |
+|---|---|
+| Onset, continuous motion, re-arm, transient gaps and warm-up | Deterministic frame-flag sequences |
+| JPEG-write outcome, log append, unique filenames and incompatible log protection | Temporary local directory and injected image writer |
+| Configuration | CLI argument parsing |
+| Shadow rejection, qualifying contour and small-region filtering | Synthetic masks with real OpenCV operations |
 
----
+The host test workflow installs the headless OpenCV distribution at the same version as the desktop requirement. It does not open a webcam or GUI. See the [workflow results](https://github.com/Relvixx/Motion_Detector_Security_Camera/actions/workflows/checks.yml) for current test status.
 
-## Engineering Notes
+A fresh live-camera verification of the revised code is still pending. The earlier demonstration is evidence of the original prototype, not a benchmark of the new event-state logic.
 
-> [!NOTE]
-> MOG2's `history=100` parameter means the background model adapts to scene changes over approximately 100 frames (~3 seconds at 30 fps). Increasing this value improves stability in scenes with gradual lighting changes (e.g., clouds moving past a window) but slows adaptation to permanent scene changes like furniture being moved.
+## Engineering limitations
 
-> [!IMPORTANT]
-> The script overwrites `security_log.csv` on every launch — the file is re-created with fresh headers at startup. If you need persistent logs across sessions, remove the `open('security_log.csv', 'w', ...)` block at the top and let the append-mode writes accumulate across runs.
+- MOG2 can respond to illumination changes, background motion and initial adaptation.
+- Frame-rate-dependent thresholds, camera stability and performance are not quantified.
+- Event recording is single-camera, single-process and local-only.
+- No motion-stop duration, alerting, person identification or automatic storage retention is implemented.
+- Long-running sessions may consume disk space; monitor and manage generated files locally.
 
-> [!WARNING]
-> JPEG snapshots are written to the current working directory with no deduplication or storage cap. On a busy scene, long unattended runs can fill disk storage. Implement a snapshot directory with a file count or size limit before deploying in a production environment.
+## Repository layout
 
-### Known Limitations
+```text
+motion_ditector_security_camara.py  # Webcam processing and CLI
+motion_events.py                   # Testable event gate and recorder
+tests/                             # Host and synthetic-mask checks
+requirements.txt                   # Desktop dependency versions
+GIF.gif                            # Earlier prototype demonstration
+.github/workflows/checks.yml       # Automated host checks
+```
 
-- Single-camera support only — no multi-feed aggregation
-- No motion-end event logging (`Motion Stopped` is never written to CSV)
-- `motion_active` flag never resets to `False` — once triggered, subsequent motion onset events in the same session are not re-logged
-- No alerting mechanism (email, SMS, webhook) — detection is local-only
-- Detection performance degrades under significant lighting changes (e.g., lights turning on/off) until MOG2 re-converges
+## Author
 
----
+**Rahul Chaudhari** · B.Tech, Automation and Robotics
 
-## Roadmap
-
-- [ ] Reset `motion_active` flag after configurable inactivity timeout (e.g., 5 seconds of no contours)
-- [ ] Log `Motion Stopped` events with duration to CSV
-- [ ] Add email/webhook alert on first motion detection
-- [ ] Configurable camera index and threshold values via CLI arguments (`argparse`)
-- [ ] Multi-camera support with per-feed log files
-- [ ] Web dashboard to view live feed and browse snapshot gallery
-- [ ] Docker container for headless deployment (no display server required)
-- [ ] Frame rate throttle option to reduce CPU load on low-power hardware
-
----
-
-## Contributing
-
-Fork the repository, create a feature branch (`git checkout -b feat/your-feature`), commit your changes, and open a pull request against `main`. Keep changes focused — one concern per PR. Match the existing code style: inline comments in English, descriptive variable names, and no external dependencies beyond `opencv-python` and `numpy` unless thoroughly justified in the PR description.
-
-> [!IMPORTANT]
-> Before opening a PR, manually verify the full pipeline end-to-end: camera opens, motion detection triggers, a JPEG snapshot is saved, and the CSV log receives exactly one new row per event. Include a brief description of your test conditions (lighting, distance, camera model) in the PR body.
-
----
-
-## License
-
-[![MIT License](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)](./LICENSE)
-
-Distributed under the MIT License. See `LICENSE` for full terms.
-
----
-
-<div align="center">
-<sub>Built with ♥ by <a href="https://github.com/Relvixx">Relvixx</a> &nbsp;·&nbsp; Motion Detector Security Camera &nbsp;·&nbsp; 2026</sub>
-</div>
+Project-wide license selection is pending; no license is asserted here.
